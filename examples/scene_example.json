@@ -1,0 +1,28 @@
+{
+  "canvas": {"w": 1600, "h": 800},
+  "elements": [
+    {"id": "p_train", "type": "panel", "label": "(a) Training", "bbox": [40, 40, 1000, 330]},
+    {"id": "in_text", "type": "data", "role": "input", "label": "Input documents", "parent": "p_train", "bbox": [70, 150, 150, 60]},
+    {"id": "enc", "type": "module", "role": "model", "label": "Text encoder", "parent": "p_train", "bbox": [260, 153, 150, 60]},
+    {"id": "g_blocks", "type": "group", "label": "Expert blocks", "parent": "p_train", "bbox": [450, 90, 400, 220]},
+    {"id": "b1", "type": "module", "role": "model", "label": "Expert 1", "parent": "g_blocks", "bbox": [470, 160, 110, 56]},
+    {"id": "b2", "type": "module", "role": "model", "label": "Expert 2", "parent": "g_blocks", "bbox": [595, 158, 110, 56]},
+    {"id": "b3", "type": "module", "role": "model", "label": "Expert 3", "parent": "g_blocks", "bbox": [720, 161, 110, 56]},
+    {"id": "router", "type": "module", "role": "ours", "label": "Sparse router with confidence-calibrated top-k gating", "parent": "p_train", "bbox": [880, 150, 140, 60]},
+    {"id": "loss", "type": "module", "role": "loss", "label": "L_task + λ·L_balance", "parent": "p_train", "bbox": [880, 260, 140, 50]},
+    {"id": "p_inf", "type": "panel", "label": "(b) Inference", "bbox": [1080, 40, 480, 330]},
+    {"id": "user", "type": "visual", "role": "input", "label": "Query", "parent": "p_inf", "bbox": [1110, 140, 110, 110], "visual": {"mode": "raster", "concept": "person asking a question"}},
+    {"id": "router2", "type": "module", "role": "ours", "label": "Router", "parent": "p_inf", "bbox": [1250, 165, 120, 60]},
+    {"id": "out", "type": "data", "role": "output", "label": "Answer", "parent": "p_inf", "bbox": [1400, 166, 120, 60]},
+    {"id": "note", "type": "text", "role": "annotation", "label": "Only k of N experts are active per token", "bbox": [460, 400, 380, 30]}
+  ],
+  "edges": [
+    {"id": "e1", "src": "in_text", "dst": "enc"},
+    {"id": "e2", "src": "enc", "dst": "g_blocks"},
+    {"id": "e3", "src": "g_blocks", "dst": "router"},
+    {"id": "e4", "src": "router", "dst": "loss", "label": "gate scores"},
+    {"id": "e5", "src": "user", "dst": "router2"},
+    {"id": "e6", "src": "router2", "dst": "out"},
+    {"id": "e7", "src": "router", "dst": "router2", "label": "weights", "style": {"dash": true}}
+  ]
+}
