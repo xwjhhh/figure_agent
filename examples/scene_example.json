@@ -11,7 +11,7 @@
     {"id": "router", "type": "module", "role": "ours", "label": "Sparse router with confidence-calibrated top-k gating", "parent": "p_train", "bbox": [880, 150, 140, 60]},
     {"id": "loss", "type": "module", "role": "loss", "label": "L_task + λ·L_balance", "parent": "p_train", "bbox": [880, 260, 140, 50]},
     {"id": "p_inf", "type": "panel", "label": "(b) Inference", "bbox": [1080, 40, 480, 330]},
-    {"id": "user", "type": "visual", "role": "input", "label": "Query", "parent": "p_inf", "bbox": [1110, 140, 110, 110], "visual": {"mode": "raster", "concept": "person asking a question"}},
+    {"id": "user", "type": "data", "role": "input", "label": "Query", "parent": "p_inf", "bbox": [1110, 140, 110, 110], "shape": "pill"},
     {"id": "router2", "type": "module", "role": "ours", "label": "Router", "parent": "p_inf", "bbox": [1250, 165, 120, 60]},
     {"id": "out", "type": "data", "role": "output", "label": "Answer", "parent": "p_inf", "bbox": [1400, 166, 120, 60]},
     {"id": "note", "type": "text", "role": "annotation", "label": "Only k of N experts are active per token", "bbox": [460, 400, 380, 30]}

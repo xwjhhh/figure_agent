@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 from .config import Config
 from .scene import Element, Scene
+from .shapes import resolve as resolve_shape
 from .textfit import FontBook
 
 
@@ -178,13 +179,27 @@ def relayout(s: Scene, dirty: list[str] | set[str], cfg: Config) -> list[str]:
 # ---------------------------------------------------------------------------
 # H: geometric hygiene
 # ---------------------------------------------------------------------------
-def _leaf_text_box(e: Element, cfg: Config) -> tuple[float, float]:
+def _text_rect(s: Scene, e: Element, cfg: Config) -> tuple[float, float, float, float] | None:
+    """Absolute text area of a shaped leaf, or None to use the default padding."""
+    if e.type in ("text", "visual", "op") and not e.shape:
+        return None
+    sd, params = resolve_shape(s, e)
+    if sd is None or not sd.text_box:
+        return None
+    x, y, w, h = sd.text_rect(e.w, e.h, params)
+    return e.x + x, e.y + y, w, h
+
+
+def _leaf_text_box(e: Element, cfg: Config, s: Scene | None = None) -> tuple[float, float]:
     if e.type == "text":
         return e.w, e.h
-    if e.type == "op":
-        return e.w * 0.8, e.h * 0.8
     if e.type == "visual":
         return e.w - 2 * cfg.text_hpad, FontBook.line_height(cfg.font_size) + 2
+    rect = _text_rect(s, e, cfg) if s is not None else None
+    if rect is not None:
+        return max(1.0, rect[2] - 4), max(1.0, rect[3] - 2)
+    if e.type == "op":
+        return e.w * 0.8, e.h * 0.8
     return e.w - 2 * cfg.text_hpad, e.h - 2 * cfg.text_vpad
 
 
@@ -192,7 +207,7 @@ def _grow_for_text(s: Scene, fonts: FontBook, cfg: Config, actions: list) -> Non
     for e in sorted(s.el.values(), key=lambda e: e.id):
         if e.is_container or not e.label or e.type in ("op", "visual"):
             continue
-        bw, bh = _leaf_text_box(e, cfg)
+        bw, bh = _leaf_text_box(e, cfg, s)
         pref = int(e.style.get("font_size", cfg.font_size))
         bold = bool(e.style.get("bold", e.role == "ours"))
         floor = min(pref, max(cfg.min_font_size, cfg.shrink_floor))
@@ -334,7 +349,7 @@ def layout_texts(s: Scene, fonts: FontBook, cfg: Config) -> dict[str, dict]:
             out[e.id] = {"lines": [line], "size": fit["size"], "bold": True,
                          "overflow": line != e.label, "kind": "title"}
             continue
-        bw, bh = _leaf_text_box(e, cfg)
+        bw, bh = _leaf_text_box(e, cfg, s)
         pref = int(e.style.get("font_size", cfg.font_size))
         bold = bool(e.style.get("bold", e.role == "ours"))
         wrap = e.type not in ("op", "visual")
@@ -346,6 +361,9 @@ def layout_texts(s: Scene, fonts: FontBook, cfg: Config) -> dict[str, dict]:
             overflow = overflow or lines[0] != e.label
         out[e.id] = {"lines": lines, "size": fit["size"], "bold": bold,
                      "overflow": overflow, "kind": "caption" if e.type == "visual" else "center"}
+        rect = _text_rect(s, e, cfg)
+        if rect is not None and e.type != "visual":
+            out[e.id]["box"] = [round(v, 2) for v in rect]
     return out
 
 

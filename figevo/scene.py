@@ -4,8 +4,8 @@ Elements carry absolute boxes designed by the planner. Connectors are stored as
 relations (src -> dst) and are routed by the renderer from the current boxes, so
 moving or resizing an element never leaves a dangling arrow.
 
-Every element has a ``prov`` field listing the experience entries that created or
-modified it. The editor never sees this field.
+Every element has a ``prov`` field: for each attribute (geo, color, label, shape,
+visual) the experience entries that set it.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ CONTAINER_TYPES = ("panel", "group")
 ROLES = ("input", "output", "data", "model", "ours", "baseline", "loss",
          "process", "annotation", "other")
 VISUAL_MODES = ("vector", "raster")
+ATTRS = ("geo", "color", "label", "shape", "visual")
 
 
 @dataclass
@@ -35,7 +36,13 @@ class Element:
     style: dict = field(default_factory=dict)
     visual: dict = field(default_factory=lambda: {"mode": "vector"})
     layout: dict = field(default_factory=dict)  # containers: {"axis","gap","pad"}
-    prov: list = field(default_factory=list)
+    shape: str = ""                             # "" = default for the type
+    prov: dict = field(default_factory=dict)    # attribute -> [entry ids]
+
+    def add_prov(self, attr: str, entry_id: str) -> None:
+        lst = self.prov.setdefault(attr, [])
+        if entry_id not in lst:
+            lst.append(entry_id)
 
     # geometry helpers -------------------------------------------------------
     @property
@@ -204,7 +211,10 @@ def _clean_el(x: dict) -> dict:
     vis.setdefault("mode", "vector")
     d["visual"] = vis
     d["layout"] = dict(d.get("layout") or {})
-    d["prov"] = list(d.get("prov") or [])
+    d["shape"] = str(d.get("shape") or "")
+    prov = d.get("prov") or {}
+    d["prov"] = ({str(k): [str(i) for i in v] for k, v in prov.items()}
+                 if isinstance(prov, dict) else {})
     return d
 
 

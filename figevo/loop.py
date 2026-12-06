@@ -1,4 +1,4 @@
-"""The agent main loop shared by the planner and the editor.
+"""The agent main loop for tool-based model calls.
 
     while not done:
         response = model(context)

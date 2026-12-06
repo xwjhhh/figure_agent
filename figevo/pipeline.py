@@ -1,7 +1,6 @@
 """One figure, end to end, with caching for exact replay.
 
     plan (cached) -> library.apply -> realize -> first-shot output + checks
-                  -> editor loop -> final output + checks -> learner.update
 
 Everything after planning is deterministic, so re-running a sample with the same
 cached plan and the same library reproduces the first-shot figure byte for byte.
@@ -18,10 +17,9 @@ from threading import Event
 from .checks import run_checks
 from .config import Config
 from .data import Sample
-from .editor import run_editor
 from .library import ExperienceLibrary
 from .llm import LLMClient
-from .planner import plan_figure
+from .planner import PLANNER_PROMPT_SHA, plan_figure
 from .realize import realize
 from .render import to_png, to_svg
 from .scene import Scene
@@ -57,10 +55,28 @@ def emit(rz, fonts: FontBook, cfg: Config, outdir: Path, stem: str) -> dict:
     return {"svg_sha": _sha(svg), "png_sha": _sha(png)}
 
 
-def run_sample(sample: Sample, cfg: Config, planner: LLMClient, editor: LLMClient | None,
-               library: ExperienceLibrary, out_root: Path, reference_pngs=None,
-               learner=None, index: int = 0, *, planner_reference_pngs: list[bytes] | None = None,
-               cancel: Event | None = None) -> dict:
+def plan_key(sample: Sample, cfg: Config, planner: LLMClient,
+             reference_pngs: list[bytes] | None = None) -> dict:
+    return {
+        "prompt_sha": PLANNER_PROMPT_SHA,
+        "model": planner.model,
+        "reference_hashes": [_sha(png) for png in reference_pngs or []],
+        "input_sha": _sha(json.dumps([sample.method[:cfg.method_max_chars], sample.caption,
+                                      canvas_for(sample, cfg)], ensure_ascii=False).encode("utf-8")),
+    }
+
+
+def summarize_planner_colors(records: list[dict]) -> dict:
+    stats = [record["plan"]["colors"] for record in records if record.get("status") == "ok"]
+    explicit = sum(stat["explicit"] for stat in stats)
+    total = sum(stat["total"] for stat in stats)
+    return {"explicit": explicit, "total": total, "fraction": explicit / total if total else None}
+
+
+def run_sample(sample: Sample, cfg: Config, planner: LLMClient,
+               library: ExperienceLibrary, out_root: Path, index: int = 0, *,
+               planner_reference_pngs: list[bytes] | None = None,
+               cancel: Event | None = None, plan_dir: Path | None = None) -> dict:
     t0 = time.time()
     fonts = FontBook(cfg.font_regular, cfg.font_bold)
     sdir = out_root / "samples" / sample.id
@@ -79,24 +95,28 @@ def run_sample(sample: Sample, cfg: Config, planner: LLMClient, editor: LLMClien
         return cancel is not None and cancel.is_set()
 
     # 1. plan (cached => replayable) -------------------------------------------
-    plan_path = sdir / "plan.json"
-    reference_hashes = [_sha(png) for png in (planner_reference_pngs or [])]
+    # plans can live in a shared cache so that every condition reuses the same S0
+    pdir = (Path(plan_dir) / sample.id) if plan_dir else sdir
+    pdir.mkdir(parents=True, exist_ok=True)
+    plan_path = pdir / "plan.json"
+    key = plan_key(sample, cfg, planner, planner_reference_pngs)
     cached = None
+    mismatch = []
     if cfg.reuse_plan and plan_path.exists():
         cached = json.loads(plan_path.read_text(encoding="utf-8"))
-    if cached is not None and cached["info"].get("reference_hashes", []) == reference_hashes:
+        mismatch = [name for name, value in key.items() if cached.get("info", {}).get(name) != value]
+    if cached is not None and not mismatch:
         plan = Scene.from_dict(cached["scene"])
         rec["plan"] = {**cached["info"], "from_cache": True}
     else:
         info = plan_figure(planner, sample.method, sample.caption, canvas, cfg, fonts,
-                           log=_jsonl(sdir / "planner_log.jsonl"),
+                           log=_jsonl(pdir / "planner_log.jsonl"),
                            reference_pngs=planner_reference_pngs, cancel=cancel)
         plan = info["scene"]
-        meta = {k: v for k, v in info.items() if k != "scene"}
-        meta["model"] = getattr(planner, "model", "?")
-        if reference_hashes:
-            meta["reference_hashes"] = reference_hashes
+        meta = {**{k: v for k, v in info.items() if k != "scene"}, **key}
         rec["plan"] = {**meta, "from_cache": False}
+        if mismatch:
+            rec["plan"]["cache_mismatch"] = mismatch
         if plan is not None:
             plan_path.write_text(json.dumps({"scene": plan.to_dict(), "info": meta},
                                             indent=1, ensure_ascii=False), encoding="utf-8")
@@ -108,39 +128,21 @@ def run_sample(sample: Sample, cfg: Config, planner: LLMClient, editor: LLMClien
     if interrupted():
         return save_record("interrupted")
 
+    rec["plan"]["colors"] = {
+        "explicit": sum(any(e.style.get(key) for key in ("fill", "stroke", "text_color"))
+                        for e in plan.el.values()),
+        "total": len(plan.el),
+    }
+
     # 2. apply experience (deterministic, after planning) -----------------------
-    scene = library.apply(plan)
+    scene = library.apply(plan, {"id": sample.id, "category": sample.category,
+                                 "method": sample.method})
+    rec["applied"] = scene.meta.get("applied", {})
 
     # 3. first-shot realization (this is what gets evaluated) -------------------
     rz = realize(scene, fonts, cfg)
     rec["first"] = {**emit(rz, fonts, cfg, sdir, "first"),
                     "checks": run_checks(rz, target_aspect),
                     "hygiene_actions": len(rz.hygiene_actions)}
-
-    # 4. editing (records the edits a submitting author would make) -----------
-    if interrupted():
-        return save_record("interrupted")
-    if cfg.run_editor and editor is not None:
-        ed = run_editor(editor, rz.scene, sample.method, sample.caption, cfg, fonts,
-                        reference_pngs, target_aspect, log=_jsonl(sdir / "editor_log.jsonl"), cancel=cancel)
-        (sdir / "edits.json").write_text(json.dumps(ed["edits"], indent=1, ensure_ascii=False), encoding="utf-8")
-        cats: dict[str, int] = {}
-        for e in ed["edits"]:
-            cats[e["category"]] = cats.get(e["category"], 0) + 1
-        rec["edit"] = {"n_edits": len(ed["edits"]), "edit_cost": ed["edit_cost"],
-                       "by_category": dict(sorted(cats.items())), "verdict": ed["verdict"],
-                       "stop": ed["stop"], "turns": ed["turns"], "usage": ed["usage"],
-                       "prompt_sha": ed["prompt_sha"], "model": getattr(editor, "model", "?")}
-        if ed["stop"] == "interrupted" or interrupted():
-            return save_record("interrupted")
-        rz_final = realize(ed["scene"], fonts, cfg)
-        rec["final"] = {**emit(rz_final, fonts, cfg, sdir, "final"),
-                        "checks": run_checks(rz_final, target_aspect)}
-
-    # 5. learning hook (A0: no-op) ---------------------------------------------
-    if interrupted():
-        return save_record("interrupted")
-    if learner is not None:
-        rec["learner"] = {"name": learner.name, **learner.update(library, rec)}
 
     return save_record("ok")

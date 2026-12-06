@@ -5,19 +5,24 @@ the pinned fonts, then submits the scene. The output is cached and never
 regenerated during replay.
 
 The system prompt is part of the fixed harness. It contains no design advice
-beyond the task and the format, so that the A0 baseline carries no experience.
+beyond the task and the format, so that B0 carries no experience.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 from threading import Event
 
 from .config import Config
 from .llm import LLMClient, image_block, text_block
 from .loop import Tool, ToolOutput, run_tool_loop
 from .scene import ELEMENT_TYPES, ROLES, SceneError, scene_from_planner
+from .shapes import BUILTIN
 from .textfit import FontBook
+
+PLANNER_TYPES = tuple(kind for kind in ELEMENT_TYPES if kind != "visual")
+SHAPED_TYPES = ("module", "data", "op")
 
 PLANNER_SYSTEM = f"""You design the method figure of a scientific paper.
 
@@ -30,11 +35,10 @@ Scene graph format
   id (short, unique), type, label (text shown), role, bbox [x, y, w, h] in pixels
   (origin top-left), parent (id of the enclosing panel/group, or null), order (integer
   reading order among siblings), optional style {{fill, stroke, text_color, dash, bold,
-  font_size}}, optional visual {{"mode": "raster", "concept": "..."}} for elements that
-  should be drawn as an illustration by an image model.
-- type is one of {list(ELEMENT_TYPES)}. "panel" and "group" are containers and must
+  font_size}}. On module, data and op elements, optional shape is one of {list(BUILTIN)}.
+- type is one of {list(PLANNER_TYPES)}. "panel" and "group" are containers and must
   geometrically enclose their children. "op" is a small operator such as + or ×.
-  "text" is a free-standing caption without a box. "visual" is an illustration.
+  "text" is a free-standing caption without a box.
 - role is one of {list(ROLES)}.
 - edges: list of {{id, src, dst, label?, style?}} connectors between element ids.
   Do not give coordinates for connectors; they are routed automatically.
@@ -46,18 +50,19 @@ readable when printed. Submit exactly once you are done; if validation fails, fi
 reported problems and submit again.
 """
 
-PLANNER_PROMPT_SHA = hashlib.sha256(PLANNER_SYSTEM.encode()).hexdigest()[:16]
-
 _EL_SCHEMA = {
     "type": "object",
     "properties": {
-        "id": {"type": "string"}, "type": {"type": "string", "enum": list(ELEMENT_TYPES)},
+        "id": {"type": "string"}, "type": {"type": "string", "enum": list(PLANNER_TYPES)},
         "label": {"type": "string"}, "role": {"type": "string"},
         "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
         "parent": {"type": ["string", "null"]}, "order": {"type": "integer"},
-        "style": {"type": "object"}, "visual": {"type": "object"},
+        "style": {"type": "object"}, "shape": {"type": "string", "enum": list(BUILTIN)},
     },
     "required": ["id", "type", "bbox"],
+    "additionalProperties": False,
+    "if": {"required": ["shape"]},
+    "then": {"properties": {"type": {"enum": list(SHAPED_TYPES)}}},
 }
 SUBMIT_SCHEMA = {
     "type": "object",
@@ -78,6 +83,16 @@ MEASURE_SCHEMA = {
                    "bold": {"type": "boolean"}, "max_width": {"type": "number", "minimum": 10}},
     "required": ["text", "font_size"],
 }
+
+
+REFERENCE_INSTRUCTIONS = (
+    "These figures are from other papers. Use them only as visual references for "
+    "layout, grouping, and graphical conventions. Use only the target method and "
+    "caption for the scientific content; do not copy the examples' labels or claims."
+)
+PLANNER_PROMPT_SHA = hashlib.sha256(json.dumps(
+    [PLANNER_SYSTEM, REFERENCE_INSTRUCTIONS, SUBMIT_SCHEMA, MEASURE_SCHEMA],
+    sort_keys=True).encode()).hexdigest()[:16]
 
 
 def plan_figure(client: LLMClient, method_text: str, caption: str, canvas: dict,
@@ -117,10 +132,7 @@ def plan_figure(client: LLMClient, method_text: str, caption: str, canvas: dict,
             f"Figure caption:\n{caption}\n\nMethod section:\n{body}")
     content = [text_block(user)]
     if reference_pngs:
-        content.append(text_block(
-            "These figures are from other papers. Use them only as visual references for "
-            "layout, grouping, and graphical conventions. Use only the target method and "
-            "caption for the scientific content; do not copy the examples' labels or claims."))
+        content.append(text_block(REFERENCE_INSTRUCTIONS))
         content.extend(image_block(png) for png in reference_pngs)
     res = run_tool_loop(client, PLANNER_SYSTEM, [{"role": "user", "content": content}],
                         tools, cfg.planner_max_turns, cfg.loop_token_budget,

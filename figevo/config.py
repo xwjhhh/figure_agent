@@ -67,9 +67,6 @@ class Config:
 
     # ---- agents ------------------------------------------------------------
     planner_max_turns: int = 8
-    editor_max_turns: int = 16
-    edit_budget: int = 12            # max number of applied edits per figure
-    max_edits_per_call: int = 6
     loop_token_budget: int = 600_000  # per agent loop (input + output)
     method_max_chars: int = 24_000
     repeat_warn: int = 3             # identical consecutive tool calls before a warning
@@ -77,7 +74,6 @@ class Config:
 
     # ---- pipeline ------------------------------------------------------------
     reuse_plan: bool = True          # replay from cached plan if present
-    run_editor: bool = True
 
     extra: dict = field(default_factory=dict)
 

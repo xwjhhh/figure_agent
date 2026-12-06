@@ -1,6 +1,6 @@
 """Rendering: realized scene -> draw list -> SVG and PNG.
 
-Both outputs are emitted from the same draw list, so the PNG the editor looks at
+Both outputs are emitted from the same draw list, so the PNG used for evaluation
 and the SVG that is delivered have identical geometry. The PNG renderer is pure
 Pillow, so it runs the same way on Windows, macOS and Linux.
 """
@@ -17,7 +17,45 @@ from PIL import Image, ImageDraw
 
 from .config import CONTAINER_COLORS, EDGE_COLOR, ROLE_PALETTE, TEXT_COLOR, Config
 from .realize import Realized
+from .shapes import resolve as resolve_shape
 from .textfit import FontBook
+
+
+def tint(hex_color: str, amount: float) -> str:
+    """Mix a color with white; amount=0.85 keeps 15% of the color."""
+    if not (isinstance(hex_color, str) and hex_color.startswith("#") and len(hex_color) == 7):
+        return hex_color
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    mix = lambda c: int(round(c + (255 - c) * amount))  # noqa: E731
+    return "#{:02X}{:02X}{:02X}".format(mix(r), mix(g), mix(b))
+
+
+def _token_color(token: str, fill: str, stroke: str, for_stroke: bool = False) -> str:
+    if token == "main":
+        return stroke if for_stroke else fill
+    if token == "stroke":
+        return stroke
+    if token == "light":
+        return tint(stroke, 0.85)
+    if token == "white":
+        return "#FFFFFF"
+    return "none"
+
+
+def _shift_svg(d: str, dx: float, dy: float) -> str:
+    out = []
+    for tok in d.split(" "):
+        cmd = tok[0] if tok and tok[0].isalpha() else ""
+        body = tok[1:] if cmd else tok
+        if body and "," in body:
+            x, y = body.split(",")
+            body = f"{float(x) + dx:.2f},{float(y) + dy:.2f}"
+        out.append(cmd + body)
+    return " ".join(out)
+
+
+def prov_string(prov: dict) -> str:
+    return ";".join(k + ":" + ",".join(v) for k, v in sorted(prov.items()))
 
 
 def _colors(e) -> tuple[str, str]:
@@ -44,10 +82,20 @@ def build_drawlist(rz: Realized, fonts: FontBook, cfg: Config, annotate_ids: boo
         dash = bool(e.style.get("dash", e.is_container and e.type == "group"))
         base = {"id": e.id, "x": e.x, "y": e.y, "w": e.w, "h": e.h, "fill": fill,
                 "stroke": stroke, "sw": sw, "dash": dash}
-        if e.type == "op":
-            return {**base, "kind": "ellipse"}
-        radius = 10.0 if e.is_container else (3.0 if e.type == "data" else 7.0)
-        return {**base, "kind": "rect", "r": radius}
+        if e.is_container:
+            return {**base, "kind": "rect", "r": float(e.style.get("radius", 10.0))}
+        sd, params = resolve_shape(s, e)
+        if sd is None:
+            return {**base, "kind": "rect", "r": 0.0}
+        parts = []
+        for part in sd.geometry(e.w, e.h, params):
+            pf = _token_color(part["fill"], fill, stroke)
+            ps = _token_color(part["stroke"], fill, stroke, for_stroke=True)
+            subs = [{"points": [(e.x + px, e.y + py) for px, py in sp["points"]],
+                     "closed": sp["closed"],
+                     "svg": _shift_svg(sp["svg"], e.x, e.y)} for sp in part["subpaths"]]
+            parts.append({"fill": pf, "stroke": ps, "subpaths": subs})
+        return {**base, "kind": "path", "parts": parts}
 
     def text(e) -> dict | None:
         t = rz.texts.get(e.id)
@@ -63,13 +111,17 @@ def build_drawlist(rz: Realized, fonts: FontBook, cfg: Config, annotate_ids: boo
                     "bold": True, "color": color, "anchor": "start",
                     "x": e.x + cfg.text_hpad, "baselines": [top + lead + asc]}
         block_h = len(t["lines"]) * lh
+        cx, cy = e.cx, e.cy
+        if t.get("box"):
+            bx, by, bw, bh = t["box"]
+            cx, cy = bx + bw / 2, by + bh / 2
         if t["kind"] == "caption":
             top = e.bottom - cfg.text_vpad - block_h
         else:
-            top = e.cy - block_h / 2
+            top = cy - block_h / 2
         bases = [top + i * lh + lead + asc for i in range(len(t["lines"]))]
         return {"kind": "text", "id": e.id, "lines": t["lines"], "size": t["size"],
-                "bold": t["bold"], "color": color, "anchor": "middle", "x": e.cx,
+                "bold": t["bold"], "color": color, "anchor": "middle", "x": cx,
                 "baselines": bases}
 
     for e in containers:
@@ -164,7 +216,8 @@ def to_svg(rz: Realized, fonts: FontBook, cfg: Config) -> str:
         if it["id"] in s.el:
             e = s.el[it["id"]]
             meta = (f' data-type="{e.type}" data-role="{e.role}"'
-                    f' data-prov="{escape(",".join(e.prov))}"')
+                    f' data-shape="{escape(e.shape)}"'
+                    f' data-prov="{escape(prov_string(e.prov))}"')
         if k in ("rect", "ellipse"):
             dash = ' stroke-dasharray="6 4"' if it["dash"] else ""
             stroke = it["stroke"] if it["sw"] > 0 else "none"
@@ -176,6 +229,16 @@ def to_svg(rz: Realized, fonts: FontBook, cfg: Config) -> str:
                 out.append(f'<ellipse id="{eid}"{meta} cx="{it["x"] + it["w"] / 2:g}" '
                            f'cy="{it["y"] + it["h"] / 2:g}" rx="{it["w"] / 2:g}" ry="{it["h"] / 2:g}" '
                            f'fill="{it["fill"]}" stroke="{stroke}" stroke-width="{it["sw"]:g}"{dash}/>')
+        elif k == "path":
+            dash = ' stroke-dasharray="6 4"' if it["dash"] else ""
+            first = True
+            for part in it["parts"]:
+                dstr = " ".join(sp["svg"] for sp in part["subpaths"])
+                idattr = f' id="{eid}"{meta}' if first else ""
+                first = False
+                out.append(f'<path{idattr} d="{dstr}" fill="{part["fill"]}" '
+                           f'stroke="{part["stroke"] if it["sw"] > 0 else "none"}" '
+                           f'stroke-width="{it["sw"]:g}" stroke-linejoin="round"{dash}/>')
         elif k == "poly":
             pts = " ".join(f"{x:g},{y:g}" for x, y in it["points"])
             dash = ' stroke-dasharray="6 4"' if it["dash"] else ""
@@ -242,6 +305,21 @@ def to_png(rz: Realized, fonts: FontBook, cfg: Config, annotate_ids: bool = Fals
                 for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)),
                              ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))):
                     _dashed(d, a, b, outline, width, S(6), S(4))
+        elif kind == "path":
+            width = max(1, int(round(S(it["sw"]))))
+            for part in it["parts"]:
+                for sp in part["subpaths"]:
+                    pts = [(S(x), S(y)) for x, y in sp["points"]]
+                    if sp["closed"] and part["fill"] != "none" and len(pts) >= 3:
+                        d.polygon(pts, fill=part["fill"])
+                    if part["stroke"] == "none" or it["sw"] <= 0:
+                        continue
+                    seq = pts + [pts[0]] if sp["closed"] else pts
+                    if it["dash"]:
+                        for a, b in zip(seq, seq[1:]):
+                            _dashed(d, a, b, part["stroke"], width, S(6), S(4))
+                    else:
+                        d.line(seq, fill=part["stroke"], width=width, joint="curve")
         elif kind == "poly":
             pts = [(S(x), S(y)) for x, y in it["points"]]
             width = max(1, int(round(S(it["width"]))))
