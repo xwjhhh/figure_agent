@@ -1,0 +1,29 @@
+{
+ "summary": {
+  "name": "B2",
+  "library": null,
+  "gate": true,
+  "n": 1,
+  "passed": 1,
+  "mean_edits": 0.0
+ },
+ "rows": [
+  {
+   "id": "test_0",
+   "status": "ok",
+   "applied": {
+    "style": null,
+    "conventions": 0,
+    "assets": 0,
+    "rules": 0
+   },
+   "used_entries": [],
+   "passed": true,
+   "edits": 0,
+   "rounds": 1,
+   "first_scores": {
+    "C1": 8
+   }
+  }
+ ]
+}

@@ -17,6 +17,7 @@ from threading import Event
 from .checks import run_checks
 from .config import Config
 from .data import Sample
+from .imagegen import ImageCache, ImageGen, materialize
 from .library import ExperienceLibrary
 from .llm import LLMClient
 from .planner import PLANNER_PROMPT_SHA, plan_figure
@@ -76,7 +77,24 @@ def summarize_planner_colors(records: list[dict]) -> dict:
 def run_sample(sample: Sample, cfg: Config, planner: LLMClient,
                library: ExperienceLibrary, out_root: Path, index: int = 0, *,
                planner_reference_pngs: list[bytes] | None = None,
-               cancel: Event | None = None, plan_dir: Path | None = None) -> dict:
+               cancel: Event | None = None, plan_dir: Path | None = None,
+               imagegen: ImageGen | None = None, image_cache: ImageCache | None = None) -> dict:
+    rec = first_shot(sample, cfg, planner, library, out_root, index,
+                     planner_reference_pngs=planner_reference_pngs, cancel=cancel, plan_dir=plan_dir,
+                     imagegen=imagegen, image_cache=image_cache)["record"]
+    return rec
+
+
+def first_shot(sample: Sample, cfg: Config, planner: LLMClient,
+               library: ExperienceLibrary, out_root: Path, index: int = 0, *,
+               planner_reference_pngs: list[bytes] | None = None,
+               cancel: Event | None = None, plan_dir: Path | None = None,
+               imagegen: ImageGen | None = None, image_cache: ImageCache | None = None) -> dict:
+    """Plan (cached) -> experience -> first-shot figure.
+
+    Returns {"record", "plan", "scene", "realized"}; "scene" is the scene after the
+    library was applied (with provenance), before any editing.
+    """
     t0 = time.time()
     fonts = FontBook(cfg.font_regular, cfg.font_bold)
     sdir = out_root / "samples" / sample.id
@@ -85,11 +103,12 @@ def run_sample(sample: Sample, cfg: Config, planner: LLMClient,
     target_aspect = canvas["w"] / canvas["h"]
     rec: dict = {"id": sample.id, "index": index, "category": sample.category,
                  "library_size": len(library)}
+    result = {"record": rec, "plan": None, "scene": None, "realized": None}
 
     def save_record(status: str) -> dict:
         rec.update(status=status, seconds=round(time.time() - t0, 1))
         (sdir / "record.json").write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8")
-        return rec
+        return result
 
     def interrupted() -> bool:
         return cancel is not None and cancel.is_set()
@@ -138,11 +157,16 @@ def run_sample(sample: Sample, cfg: Config, planner: LLMClient,
     scene = library.apply(plan, {"id": sample.id, "category": sample.category,
                                  "method": sample.method})
     rec["applied"] = scene.meta.get("applied", {})
+    rec["used_entries"] = library.used_entries(scene)
 
     # 3. first-shot realization (this is what gets evaluated) -------------------
-    rz = realize(scene, fonts, cfg)
+    shown = scene.copy()
+    missing = materialize(shown, imagegen, image_cache)
+    if missing:
+        rec["raster_unavailable"] = missing
+    rz = realize(shown, fonts, cfg)
     rec["first"] = {**emit(rz, fonts, cfg, sdir, "first"),
                     "checks": run_checks(rz, target_aspect),
                     "hygiene_actions": len(rz.hygiene_actions)}
-
+    result.update(plan=plan, scene=scene, realized=rz)
     return save_record("ok")

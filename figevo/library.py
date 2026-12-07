@@ -1,19 +1,26 @@
 """Experience library: the only part of the agent that is allowed to change.
 
-Experience is *data* executed by fixed code *after* planning; it never enters a
-model's context. Application order (part of the fixed harness):
+Experience is *data* executed by fixed code *after* planning; it never enters the
+planner's context. Application order (part of the fixed harness):
 
-    plan S0 -> style (palette + style form) -> conventions (type/role -> shape)
-            -> [templates, rules, assets: not used in B1] -> S, provenance
+    plan S0 -> style       palette + style form, only where the planner left colors unset
+            -> conventions element type/role -> shape, only where the planner left the shape unset
+            -> assets      concept of the element (from its label) -> glyph or prompt template
+            -> rules       condition -> op (same op language as the editor; learned in B3)
+            -> S, provenance
 
-Every attribute an entry sets is recorded in the element's provenance, e.g.
-``prov["color"] = ["sty_004#palette"]`` or ``prov["shape"] = ["conv_data_input", "shp_002"]``.
+Every attribute an entry changes is recorded in the element's (or edge's) provenance,
+e.g. prov["visual"] = ["ast_003"], prov["color"] = ["rul_012"]. Attribution (B3)
+reads it; the planner, critics and editor never see it.
 
-Entry kinds
-  style       payload: palette {colors, shares, lab, roles, emphasis}, params (style form),
-              sources (training papers), categories
-  shape       payload: def (shape language), sources, score
-  convention  payload: type, role ("*" = any), shape ("builtin:<name>" or shape id), support
+Entry kinds and payloads
+  style       palette {colors, shares, lab, roles, swatches}, params (style form), sources, categories
+  shape       def (shape language), sources
+  convention  type, role ("*" = any), shape, support
+  asset       mode vector|raster, concept, placement figure|icon, glyph | template+slots+slot_roles,
+              sources, fidelity
+  rule        when {target, type?, role?, concept? | label_concept?, src_role?, dst_role?},
+              do (an inducible op without target), sources, precision
 """
 
 from __future__ import annotations
@@ -22,11 +29,13 @@ import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .concepts import tag
 from .extract import tfidf
-from .render import tint
+from .glyph import tint
+from .ops import OpError, apply_op, edge_features, element_features, install_asset, op_from_signature
 from .scene import Scene
 
-KINDS = ("style", "shape", "convention", "template", "rule", "asset")
+KINDS = ("style", "shape", "convention", "asset", "rule")
 LEAF_STYLED = ("module", "data", "op", "visual")
 
 CORNER_PX = {"sharp": 0.0, "small": 3.0, "large": 10.0}
@@ -75,15 +84,31 @@ class ExperienceLibrary:
         s = plan.copy()
         for e in s.el.values():
             e.prov = {}
-        applied: dict = {"style": None, "conventions": 0}
+        for x in s.edges:
+            x.prov = {}
+        s.meta.pop("overridden", None)
+        applied: dict = {"style": None, "conventions": 0, "assets": 0, "rules": 0}
         style = self.select_style(ctx)
         if style is not None:
-            self._apply_style(s, style)
+            self._apply_style(s, style, override=bool(self.meta.get("style_override", False)))
             applied["style"] = style.id
         applied["conventions"] = self._apply_conventions(s)
+        applied["assets"] = self._apply_assets(s)
+        applied["rules"] = self._apply_rules(s)
         s.meta["library_size"] = len(self)
         s.meta["applied"] = applied
         return s
+
+    def used_entries(self, s: Scene) -> list[str]:
+        """Library entries that changed something in this scene (from provenance)."""
+        ids = set()
+        for e in s.el.values():
+            for lst in e.prov.values():
+                ids.update(lst)
+        for x in s.edges:
+            for lst in x.prov.values():
+                ids.update(lst)
+        return sorted({i.split("#", 1)[0] for i in ids if i.split("#", 1)[0] in self.entries})
 
     # style selection: the style of the most similar training paper --------------
     def select_style(self, ctx: dict) -> Entry | None:
@@ -109,7 +134,7 @@ class ExperienceLibrary:
             return sorted(cands, key=score)[0]
         return sorted(cands, key=lambda st: (-st.support, st.id))[0]
 
-    def _apply_style(self, s: Scene, st: Entry) -> None:
+    def _apply_style(self, s: Scene, st: Entry, override: bool = False) -> None:
         pal = st.payload.get("palette", {})
         roles = pal.get("roles", {})
         form = st.payload.get("params", {})
@@ -138,8 +163,9 @@ class ExperienceLibrary:
                 continue
             if e.type not in LEAF_STYLED:
                 continue
-            color = roles.get(e.role) or fallback
-            sw = swatches.get(e.role) or swatches.get(fallback_role)
+            planner_set = any(k in e.style for k in ("fill", "stroke"))
+            color = None if (planner_set and not override) else (roles.get(e.role) or fallback)
+            sw = None if (planner_set and not override) else (swatches.get(e.role) or swatches.get(fallback_role))
             if sw and sw.get("fill"):
                 # measured on the author figure: copy fill and outline as they were
                 from .extract.colors import best_text, luminance
@@ -167,13 +193,13 @@ class ExperienceLibrary:
             if stroke_px is not None:
                 e.style["stroke_width"] = stroke_px
                 e.add_prov("shape", fid)
-            if e.role == "ours":
+            if e.role == "ours" and emph in ("bold", "thick_border"):
                 if emph == "bold":
                     e.style["bold"] = True
-                elif emph == "thick_border":
+                else:
                     e.style["stroke_width"] = 2 * (stroke_px or 1.4)
                     e.style["emphasis"] = True
-                e.add_prov("color" if emph == "color" else "shape", fid)
+                e.add_prov("emphasis", fid)
 
     def _apply_conventions(self, s: Scene) -> int:
         convs = {(c.payload["type"], c.payload["role"]): c for c in self.active("convention")}
@@ -181,6 +207,8 @@ class ExperienceLibrary:
         n = 0
         for e in sorted(s.el.values(), key=lambda e: e.id):
             if e.is_container or e.type not in ("module", "data", "op"):
+                continue
+            if e.shape:            # the planner chose a shape: keep it
                 continue
             conv = convs.get((e.type, e.role)) or convs.get((e.type, "*"))
             if conv is None:
@@ -198,6 +226,83 @@ class ExperienceLibrary:
             n += 1
         return n
 
+    def best_asset(self, concept: str) -> Entry | None:
+        cands = [a for a in self.active("asset") if a.payload.get("concept") == concept]
+        if not cands:
+            return None
+        return sorted(cands, key=lambda a: (-a.mean, -a.support,
+                                            -float(a.payload.get("fidelity", {}).get("score", 0)), a.id))[0]
+
+    def _apply_assets(self, s: Scene) -> int:
+        n = 0
+        for e in sorted(s.el.values(), key=lambda e: e.id):
+            if e.is_container or e.type not in ("module", "data") or e.visual.get("asset"):
+                continue
+            a = self.best_asset(tag(e.label, e.type, e.role))
+            if a is None:
+                continue
+            install_asset(s, e, a)
+            e.add_prov("visual", a.id)
+            n += 1
+        return n
+
+    @staticmethod
+    def rule_matches(when: dict, feats: dict) -> bool:
+        return all(feats.get(k) == v for k, v in when.items() if k != "target")
+
+    def _apply_rules(self, s: Scene) -> int:
+        from .ops import snapshot_attr
+        n = 0
+        # least trusted first, so the most trusted rule has the last word on an attribute
+        for r in sorted(self.active("rule"), key=lambda r: (r.mean, r.id)):
+            when, sig = r.payload["when"], tuple(_tuplify(r.payload["do"]))
+            if when.get("target") == "edge":
+                for x in sorted(s.edges, key=lambda x: x.id):
+                    if not self.rule_matches(when, edge_features(s, x)):
+                        continue
+                    before = snapshot_attr(s, "edge", x.id, "edge")["value"]
+                    try:
+                        apply_op(s, op_from_signature(sig, x.id), self)
+                    except OpError:
+                        continue
+                    if snapshot_attr(s, "edge", x.id, "edge")["value"] != before:
+                        x.prov.setdefault("edge", []).append(r.id)
+                        n += 1
+                continue
+            for e in sorted(s.el.values(), key=lambda e: e.id):
+                if e.is_container or not self.rule_matches(when, element_features(s, e)):
+                    continue
+                op = op_from_signature(sig, e.id)
+                attr = {"set_color": "color", "emphasize": "emphasis", "set_shape": "shape",
+                        "use_asset": "visual", "clear_asset": "visual"}[op["op"]]
+                before = snapshot_attr(s, "element", e.id, attr)["value"]
+                try:
+                    apply_op(s, op, self)
+                except OpError:
+                    continue
+                if snapshot_attr(s, "element", e.id, attr)["value"] != before:
+                    full = op["op"] in ("use_asset", "clear_asset", "set_shape", "emphasize") or \
+                        (op["op"] == "set_color" and "fill" in op and "stroke" in op)
+                    if full:
+                        # the rule replaces the attribute: earlier writers no longer show
+                        for old in e.prov.get(attr, []):
+                            s.meta.setdefault("overridden", []).append(
+                                {"entry": old.split("#", 1)[0], "by": r.id, "element": e.id, "attr": attr})
+                        e.prov[attr] = []
+                    e.add_prov(attr, r.id)
+                    if op["op"] == "use_asset":
+                        e.add_prov("visual", op["asset"])
+                    n += 1
+        return n
+
+    def snapshot(self) -> dict:
+        return {"meta": json.loads(json.dumps(self.meta)),
+                "entries": [asdict(self.entries[k]) for k in sorted(self.entries)]}
+
+    @classmethod
+    def from_snapshot(cls, data: dict) -> "ExperienceLibrary":
+        return cls([Entry(**d) for d in data.get("entries", [])], data.get("meta", {}))
+
     # ---- persistence --------------------------------------------------------------
     def save(self, path: str | Path) -> None:
         data = {"meta": self.meta,
@@ -212,3 +317,8 @@ class ExperienceLibrary:
         if isinstance(data, list):  # old format
             return cls([Entry(**d) for d in data])
         return cls([Entry(**d) for d in data.get("entries", [])], data.get("meta", {}))
+
+
+def _tuplify(x):
+    """JSON turns signature tuples into lists; turn them back (one level deep)."""
+    return [tuple(v) if isinstance(v, list) else v for v in x]

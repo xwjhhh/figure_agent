@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from figevo.cli import add_image_args, image_from_args  # noqa: E402
 from figevo.config import Config  # noqa: E402
 from figevo.data import load_reference_pngs, load_samples, read_ids, stratified_pick  # noqa: E402
 from figevo.eval.pages import write_compare  # noqa: E402
@@ -38,6 +39,7 @@ def main() -> None:
                     help="add B0+ref using visual examples from OTHER papers")
     ap.add_argument("--provider", default="anthropic", choices=["anthropic", "openai"])
     ap.add_argument("--model", required=True, help="planner model (also used to validate cached plans)")
+    add_image_args(ap)
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--api-key-env", default=None)
     args = ap.parse_args()
@@ -67,23 +69,26 @@ def main() -> None:
     planner = make_client(args.provider, args.model, args.base_url, args.api_key_env)
 
     cfg = Config()
+    gen, cache = image_from_args(args)
     summary = {}
     for name, lib in conds:
         rows = []
         refs = planner_refs if name == "B0+ref" else None
         plan_dir = Path(args.plans) / "with_refs" if refs else Path(args.plans)
         for s in chosen:
-            rec = run_sample(s, cfg, planner, lib, out / name, plan_dir=plan_dir, planner_reference_pngs=refs)
+            rec = run_sample(s, cfg, planner, lib, out / name, plan_dir=plan_dir, planner_reference_pngs=refs,
+                             imagegen=gen, image_cache=cache)
             rows.append(rec)
             ap_ = rec.get("applied", {})
             print(f"{name:10s} {s.id}: {rec.get('status')} style={ap_.get('style')} "
-                  f"conventions={ap_.get('conventions')} hard_ok={rec.get('first', {}).get('checks', {}).get('hard_ok')}",
+                  f"conventions={ap_.get('conventions')} assets={ap_.get('assets')} rules={ap_.get('rules')} hard_ok={rec.get('first', {}).get('checks', {}).get('hard_ok')}",
                   flush=True)
         ok = [r for r in rows if r.get("status") == "ok"]
         summary[name] = {"n": len(ok),
                          "planner_colors": summarize_planner_colors(ok),
                          "hard_ok": sum(r["first"]["checks"]["hard_ok"] for r in ok),
                          "with_style": sum(1 for r in ok if r.get("applied", {}).get("style")),
+                         "mean_assets": round(sum(r.get("applied", {}).get("assets", 0) for r in ok) / max(1, len(ok)), 2),
                          "mean_conventions": round(sum(r.get("applied", {}).get("conventions", 0)
                                                        for r in ok) / max(1, len(ok)), 2)}
     (out / "summary.json").write_text(json.dumps(summary, indent=1))

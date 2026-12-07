@@ -21,7 +21,7 @@ CONTAINER_TYPES = ("panel", "group")
 ROLES = ("input", "output", "data", "model", "ours", "baseline", "loss",
          "process", "annotation", "other")
 VISUAL_MODES = ("vector", "raster")
-ATTRS = ("geo", "color", "label", "shape", "visual")
+ATTRS = ("geo", "color", "emphasis", "label", "shape", "visual")
 
 
 @dataclass
@@ -74,6 +74,7 @@ class Edge:
     dst: str
     label: str = ""
     style: dict = field(default_factory=dict)
+    prov: dict = field(default_factory=dict)    # {"edge": [entry ids]}
 
 
 class SceneError(ValueError):
@@ -225,6 +226,8 @@ def _clean_edge(x: dict, i: int) -> dict:
         "dst": str(x["dst"]),
         "label": str(x.get("label", "") or ""),
         "style": dict(x.get("style") or {}),
+        "prov": ({str(k): [str(i) for i in v] for k, v in (x.get("prov") or {}).items()}
+                 if isinstance(x.get("prov"), dict) else {}),
     }
 
 

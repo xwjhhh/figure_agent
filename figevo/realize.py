@@ -190,7 +190,41 @@ def _text_rect(s: Scene, e: Element, cfg: Config) -> tuple[float, float, float, 
     return e.x + x, e.y + y, w, h
 
 
+def asset_layout(s: Scene, e: Element, cfg: Config) -> dict | None:
+    """Where an attached asset is drawn, and where the label goes.
+
+    icon    small glyph at the left inside the element's own box, label to its right
+    figure  the picture fills the element (no frame), label as a caption below
+    """
+    v = e.visual or {}
+    aid = v.get("asset")
+    if not aid or e.is_container:
+        return None
+    if v.get("mode") == "raster":
+        if not v.get("asset_path"):
+            return None
+    elif aid not in s.meta.get("glyphs", {}):
+        return None
+    pad = 6.0
+    if v.get("placement") == "figure":
+        cap = (FontBook.line_height(cfg.font_size) + 2 * cfg.text_vpad) if e.label else 0.0
+        text = [e.x + cfg.text_hpad, e.bottom - cap, e.w - 2 * cfg.text_hpad, cap] if cap else None
+        return {"place": "figure", "frame": False, "text": text,
+                "glyph": [e.x + pad, e.y + pad, e.w - 2 * pad, max(8.0, e.h - 2 * pad - cap)]}
+    side = max(8.0, min(e.h - 2 * pad, 0.42 * e.w))
+    gx = e.x + pad
+    tx = gx + side + pad
+    return {"place": "icon", "frame": True, "glyph": [gx, e.y + (e.h - side) / 2, side, side],
+            "text": [tx, e.y + cfg.text_vpad, max(1.0, e.right - cfg.text_hpad - tx),
+                     max(1.0, e.h - 2 * cfg.text_vpad)]}
+
+
 def _leaf_text_box(e: Element, cfg: Config, s: Scene | None = None) -> tuple[float, float]:
+    lay = asset_layout(s, e, cfg) if s is not None else None
+    if lay is not None:
+        if lay["place"] == "figure":
+            return e.w - 2 * cfg.text_hpad, FontBook.line_height(cfg.font_size) + 2
+        return lay["text"][2], lay["text"][3]
     if e.type == "text":
         return e.w, e.h
     if e.type == "visual":
@@ -206,6 +240,9 @@ def _leaf_text_box(e: Element, cfg: Config, s: Scene | None = None) -> tuple[flo
 def _grow_for_text(s: Scene, fonts: FontBook, cfg: Config, actions: list) -> None:
     for e in sorted(s.el.values(), key=lambda e: e.id):
         if e.is_container or not e.label or e.type in ("op", "visual"):
+            continue
+        lay = asset_layout(s, e, cfg)
+        if lay is not None and lay["place"] == "figure":
             continue
         bw, bh = _leaf_text_box(e, cfg, s)
         pref = int(e.style.get("font_size", cfg.font_size))
@@ -350,19 +387,21 @@ def layout_texts(s: Scene, fonts: FontBook, cfg: Config) -> dict[str, dict]:
                          "overflow": line != e.label, "kind": "title"}
             continue
         bw, bh = _leaf_text_box(e, cfg, s)
+        lay = asset_layout(s, e, cfg)
+        figure = lay is not None and lay["place"] == "figure"
         pref = int(e.style.get("font_size", cfg.font_size))
         bold = bool(e.style.get("bold", e.role == "ours"))
-        wrap = e.type not in ("op", "visual")
+        wrap = e.type not in ("op", "visual") and not figure
         fit = fonts.fit(e.label, bw, bh, pref, cfg.min_font_size, bold, wrap)
         lines = fit["lines"]
         overflow = fit["overflow"]
         if not wrap:
             lines = [fonts.truncate(e.label, bw, fit["size"], bold)]
             overflow = overflow or lines[0] != e.label
-        out[e.id] = {"lines": lines, "size": fit["size"], "bold": bold,
-                     "overflow": overflow, "kind": "caption" if e.type == "visual" else "center"}
-        rect = _text_rect(s, e, cfg)
-        if rect is not None and e.type != "visual":
+        out[e.id] = {"lines": lines, "size": fit["size"], "bold": bold, "overflow": overflow,
+                     "kind": "caption" if (e.type == "visual" or figure) else "center"}
+        rect = tuple(lay["text"]) if (lay is not None and not figure) else _text_rect(s, e, cfg)
+        if rect is not None and e.type != "visual" and not figure:
             out[e.id]["box"] = [round(v, 2) for v in rect]
     return out
 

@@ -201,3 +201,42 @@ def make_client(provider: str, model: str, base_url: str | None = None,
         return OpenAICompatClient(model, key, base_url or "https://api.openai.com/v1",
                                   max_tokens=max_tokens, temperature=temperature)
     raise ValueError(f"unknown provider '{provider}' (use anthropic | openai)")
+
+
+class FunctionClient(LLMClient):
+    """Answers with fn(system, messages, tools) -> list of blocks. For offline tests
+    with oracle stand-ins that read the structured parts of the prompt."""
+
+    def __init__(self, fn, model: str = "function"):
+        self.fn = fn
+        self.model = model
+        self.calls = 0
+
+    def chat(self, system: str, messages: list, tools: list) -> LLMResponse:
+        self.calls += 1
+        blocks = self.fn(system, messages, tools)
+        out = []
+        for i, b in enumerate(blocks):
+            if b["type"] == "tool_use" and "id" not in b:
+                b = {**b, "id": f"toolu_fn_{self.calls}_{i}"}
+            out.append(b)
+        return LLMResponse(out, "tool_use" if any(b["type"] == "tool_use" for b in out) else "end_turn")
+
+
+def prompt_text(messages: list) -> str:
+    """All text of the first user message (helper for test stand-ins)."""
+    return "\n".join(b.get("text", "") for b in messages[0]["content"] if b.get("type") == "text")
+
+
+def client_from_spec(spec: str | None, temperature: float | None = None) -> LLMClient | None:
+    """"provider:model" or "provider:model@base_url", e.g.
+    anthropic:claude-opus-4-1   openai:gpt-4o   openai:Qwen2.5-VL-72B@http://localhost:8000/v1
+    An optional "#ENV_NAME" suffix names the environment variable that holds the key."""
+    if not spec:
+        return None
+    key_env = None
+    if "#" in spec:
+        spec, key_env = spec.rsplit("#", 1)
+    provider, rest = spec.split(":", 1)
+    model, base = (rest.split("@", 1) + [None])[:2] if "@" in rest else (rest, None)
+    return make_client(provider, model, base, key_env, temperature)

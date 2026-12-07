@@ -1,27 +1,28 @@
-# figure_agent：首次生成基线与 B1 经验库
+# figure_agent：从人类原图与修改中积累可执行的作图经验
 
-所有条件都只评测首次生成，不调用编辑器。
+B0、B1、B3 评测首次生成；B2、B4 评测门槛循环之后的图。各条件的组成见下文“模块与条件”。
 
-| 条件 | 规划输入 | 规划后的经验库 |
-|---|---|---|
-| B0 | 方法文本和图注 | 空 |
-| B0+ref | 方法文本、图注和其他论文的人类原图 | 空 |
-| B1 | 与 B0 相同，并共享 B0 的初始规划 | 从训练集人类原图抽取的形状、约定和配色 |
+本仓库提供一组 [B1/B2/B3 试跑产物](examples/b123_smoke/README.md)：可加载的 B1 经验库、B2 门槛结果，以及 B3 的规则归纳记录。
 
 ## 流程
 
 ```
 论文方法文本 + 图注
    │
-   ▼  规划器 P（LLM）——配置与输入相同才复用 plan.json
+   ▼  规划器 P（LLM）——配置与输入相同才复用 plan.json（所有条件共用）
 场景图 S⁰（模型设计的坐标；连线只存关系）
    │
-   ▼  Φ：应用经验（确定性，规划之后）——B0 和 B0+ref 的经验库为空
+   ▼  Φ：应用经验（确定性，规划之后）：风格 → 约定 → 素材 → 规则；B0 为空
 场景图 S + 溯源 prov
    │
-   ▼  实现（确定性）：L 局部重排 → H 几何卫生 → 文字排版 → 连线路由
+   ▼  生图素材落地（只读/写缓存）→ 实现（确定性）：L 局部重排 → H 几何卫生 → 文字排版 → 连线路由
    ▼  渲染：同一份绘制清单同时输出 SVG 和 PNG
-首次生成的图（first.*）——评测的就是它
+首次生成的图（first.*）──── B0 / B1 / B3 评测它
+   │
+   ▼  （B2 / B4）评审 → 编辑 → 复核通过才接纳 → … → 过门槛
+最终图（final.*）
+   │
+   ▼  （训练时，B3 / B4）归因 → 记账 / 归纳规则 / 淘汰 → 下一篇用更新后的经验库
 ```
 
 ## 目录
@@ -35,9 +36,17 @@ figevo/
   render.py     绘制清单 → SVG / PNG（纯 Pillow，Windows/macOS/Linux 一致）
   checks.py     确定性检查：重叠、文字溢出、连线穿过元素、交叉、硬门槛 hard_ok
   shapes.py     形状语言（单位框路径 M L H V C Q Z）、内置形状、轮廓栅格化
-  library.py    经验库：风格 / 形状 / 约定条目，apply() 在规划后确定性执行并写 prov
-  extract/      B1 抽取：inventory（视觉模型清点）、verify（形状验收）、colors（测色）、
-                tfidf（风格选择）、run（单篇抽取与缓存）、aggregate（建库与去重）
+  library.py    经验库：素材 / 风格 / 约定 / 规则，apply() 在规划后确定性执行并写 prov
+  concepts.py   固定概念表 + 由标签确定性打概念
+  glyph.py      参数化矢量 glyph 语言与编译器（素材）
+  ops.py        编辑器与规则共用的 op 词表；场景描述（不含 prov）
+  imagegen.py   生图接口（HTTP / mock）+ 缓存 + 生图素材落地
+  assets/       B1：segment（SAM API / 本地兜底）、group（分组）、route（判别器）、
+                reconstruct（矢量 / 生图 agent）、fidelity（验收）、learn（单篇流程与建库）
+  gate/         B2：critic（评审、复核、门槛）、editor（提 op）、refine（接纳才保留的循环）
+  evolve/       B3：attribution（候选 + 反事实回放）、learner（记账、归纳、淘汰）、train（训练流）
+  cli.py        脚本共用参数（生图、分割）
+  extract/      测色（colors）、风格聚合（aggregate）、风格选择（tfidf）；旧版清点流程（inventory/run）
   eval/         pages（gallery / 盲评页 / 标注表）、judge（成对评审、人类/生成判别、符号检验）
   llm.py        Anthropic / OpenAI 兼容接口 / Mock 客户端（只依赖 requests）
   loop.py       通用 agent 主循环：工具校验、重复调用检测、token 预算、上下文压缩
@@ -49,10 +58,13 @@ scripts/
   demo_mock.py          离线端到端测试（不需要 API key）
   determinism_test.py   跨进程、不同哈希种子下的确定性测试
   run_baseline.py       在数据流上跑 B0 或 B0+ref
-  b1_selftest.py        B1 离线自检（合成人类原图 + 脚本化视觉模型）
-  b1_learn.py           B1 学习：抽取 + 分剂量建库 + gallery
+  selftest_b1.py        B1 离线自检（合成人类原图 + 模型替身）
+  selftest_b23.py       B2/B3 离线自检（预设口味的评审与编辑器替身）
+  b1_learn.py           B1 学习：分割 → 分组 → 判别 → 重建 → 验收 → 分剂量建库 + gallery
   b1_apply.py           B0 / B1（可加 B0+ref）在验证集上的首次生成 + 盲评页
   b1_judge.py           开发评审：成对比较与人类/生成判别
+  train_b3.py           B3/B4 训练流（门槛 + 归因 + 学习，可续跑、可回滚）
+  run_condition.py      任一条件在验证/测试集上运行（可加 --gate）
 examples/
   sample.jsonl          一个虚构的玩具样本
   scene_example.json    对应的示例场景图
@@ -127,72 +139,130 @@ B0 和 B0+ref 使用不同的输出目录；`b1_apply.py` 同时生成多个条�
 默认色仅填补未指定的属性。`summary.json` 的 `planner_colors` 记录显式写了 `fill`、`stroke` 或 `text_color`
 中任一项的元素数、全部规划元素数及两者的比例。在经验应用前统计，不计默认色、B1 覆盖的颜色或连线样式。
 
-## B1：从人类原图学习图元与风格（不用编辑信号）
+## 模块与条件
 
-B1 只回答一个问题：**把训练集人类原图里的形状和配色学成经验、在规划之后确定性地执行，首次生成的图会不会变好？**
-它不用评审、不做生成后的迭代修改，也不做跨样本归因（那是 B2/B3）。B0 和 B1 共享同一份规划 S⁰，
-因此两者的差别来自经验库。与 B0+ref 比较则检验抽取经验是否比直接给规划器看示例更有效。
+| 条件 | 组成 | 评测哪张图 | 主要脚本 |
+|---|---|---|---|
+| B0 | 规划 + 空经验库 | 首次生成 | `run_baseline.py` / `run_condition.py` |
+| B0+ref | 规划时给其他论文的人类原图 | 首次生成 | `run_baseline.py --condition B0+ref` |
+| B1 = B0 + M1 | 从人类原图学到的素材（+ 风格、约定） | 首次生成 | `b1_learn.py` → `b1_apply.py` |
+| B2 = B0 + M3 | 评审–编辑循环 + 通过门槛（测试时评审看不到人类原图） | 循环后的图 | `run_condition.py --gate` |
+| B3 = B0 + M2 | 训练集上带归因的跨样本学习，测试时冻结经验库 | 首次生成 | `train_b3.py` → `run_condition.py --library` |
+| B4 = B1 + M2 + M3 | 从 B1 经验库开始训练，测试时再加门槛 | 循环后的图 | `train_b3.py --init-library` → `run_condition.py --gate` |
 
-### 每篇训练论文抽取什么（`figevo/extract/`）
+所有条件共用同一份规划缓存 `--plans`，所以差别只来自经验库和门槛。
 
-| 步骤 | 做法 | 谁来做 |
+## 经验是什么、怎么执行
+
+经验库 `library.py` 的条目全是**数据**，由固定代码在规划之后确定性执行，从不进入规划器的上下文。
+执行顺序：风格（只填规划器没指定的颜色）→ 约定（只在规划器没选形状时）→ 素材（按元素的概念）→ 规则。
+每个被改动的属性都记下来源 `prov`，例如 `prov["visual"] = ["ast_003"]`、`prov["color"] = ["rul_012"]`。
+
+| 种类 | 内容 | 从哪来 |
 |---|---|---|
-| 清点 | 视觉模型看人类原图（≤1568 px），提交：叶子元素（bbox、类型、角色、形状引用）、新形状的路径（单位框内 `M L H V C Q Z`）及其示例框、风格形式（填充方式/圆角/线宽/组框/强调方式，均为枚举）、无法表达的结构 | 模型，结果缓存为 `inventory.json` |
-| 形状验收 | 在示例框的裁剪上比较轮廓：IoU + 边界 F + 最差边带 IoU（满分 3）。只有比**所有**内置形状都高出 `margin` 才算新形状；否则映射到最接近的内置形状，或拒绝 | 确定性 |
-| 颜色测量 | 对每个 module/data/op 框，在**原分辨率**上测：填充色 = 内部区域的主色；线条色 = 边缘细环内、离填充色和背景都最远的像素的主色（填充与背景之间的抗锯齿混合视为无边框）| 确定性 |
-| 角色配色 | 每个角色（input/model/ours/loss/output…）取该角色框的测量色 swatch；主色（填充和线条中更饱和的那个）按 ΔE 分组成调色板 | 确定性 |
+| `asset` 素材 | 矢量 glyph（`glyph.py`，带参数）或生图 prompt 模板（带 content/style 槽位）；概念、放置方式（独立图 figure / 框内图标 icon） | B1 |
+| `style` / `convention` | 每篇论文实测的角色配色、风格形式；某类元素用什么形状 | B1 |
+| `rule` 规则 | 条件（类型/角色/概念，或连线的标签概念）→ 一个 op（与编辑器同一套 op） | B3 归纳 |
 
-### 怎么聚合成经验库（`figevo/extract/aggregate.py`）
+**概念**（`concepts.py`）是把人类图和新规划连起来的钥匙：人类图里的元素由视觉模型从固定列表里标概念；
+新规划的元素按标签文字确定性地打概念（例如 "Input images" → image，"Latent z" → tensor）。
 
-- **风格 `sty_###`**：每篇论文一个（调色板 + 角色 swatch + 风格形式）。如果库里已有风格的形式完全相同、
-  调色板距离（面积加权的对称 chamfer ΔE）< `style_merge_de`（默认 15），就不新建，只把这篇论文加到它的来源里。
-  新论文用风格时，取方法文本 TF-IDF 最相近、优先同领域的训练论文的风格。
-- **形状 `shp_###`**：各论文的新形状按轮廓相似度合并，来自至少 `k` 篇论文才收录。
-- **约定 `conv_<type>_<role>`**：某类元素（如 data/input）用什么形状，至少 `k` 篇论文支持才收录。
-- 每个被经验改动的属性都写进 `prov`（如 `color ← sty_001#palette`，`shape ← conv_data_input`），供 B3 归因。
+**op 词表**（`ops.py`）由编辑器和规则共用：`set_color / emphasize / set_shape / use_asset / clear_asset /
+set_edge_style` 与内容无关，可以归纳成规则；`set_label / set_bbox / set_parent / delete / merge / add` 只用于单篇编辑。
 
-### 运行
+## B1（M1）：从人类原图学素材
 
-```bash
-# 0) 离线自检（不需要 API、不需要数据）：合成 6 篇“人类原图”+ 脚本化的视觉模型，
-#    检查风格去重、梯形被学成新形状、错误形状被拒、约定、swatch 复制、prov 记录
-python scripts/b1_selftest.py --out runs/b1_selftest      # 全部 PASS 才继续
-
-# 1) 学习：训练集按领域轮流抽 10 篇；分别用前 1/3/5/10 篇建库（k=2）
-python scripts/b1_learn.py --data data/train.jsonl --out runs/b1 --n 10 --doses 1,3,5,10 --k 2 \
-    --provider anthropic --model <视觉模型>
-#    打开 runs/b1/gallery.html 逐条核对：形状渲染 vs 原图裁剪、每个风格的色块、被拒的形状
-
-# 2) 同场生成 B0、B0+ref 和各剂量的 B1；不传 --refs 则省略 B0+ref
-python scripts/b1_apply.py --data data/val.jsonl --out runs/b1_eval --n 20 --plans runs/plans \
-    --libs B1_n1=runs/b1/libs/b1_n1.json B1_n10=runs/b1/libs/b1_n10.json \
-    --provider anthropic --model <规划模型> --refs ref1.png ref2.png
-#    compare.html 为盲评页（字母顺序随机，key.json 是答案），annotation.csv 是 D1–D7 缺陷标注表
-
-# 3) 开发评审（用与规划器不同的模型家族）：成对比较（两种呈现顺序一致才算胜）+ 人类/生成判别
-python scripts/b1_judge.py --data data/val.jsonl --run runs/b1_eval --pairs B0:B1_n10 B0+ref:B1_n10 \
-    --disc B0 B1_n10 --provider openai --model <评审模型>
+```
+人类原图 ─► 分割（SAM API；或本地 components 兜底）─► 掩码（像素级精确的框）
+        ─► 分组（视觉模型看带编号掩码的图）─► 元素：类型 / 概念 / 角色 / 标签 / 放置 / 渲染方式
+        ├─ 框（module/data/op）─► 实测填充色与线条色、风格形式、内置形状 ─► 风格、约定
+        └─ 画出来的东西（visual）
+              ─► 判别器：矢量 / 生图 / 先矢量后生图
+              ─► 重建：glyph agent 写参数化矢量图；或 prompt agent 写带槽位的模板并生图（缓存）
+              ─► 验收：确定性相似度（轮廓/颜色/结构/长宽比）且 独立评审模型 ≥ 4 分
+              ─► 候选素材 ─► 跨论文按概念合并（支持数 = 论文数）─► 收录
 ```
 
-视觉模型的清点结果和规划结果都有缓存。更换清点模型时请使用新的抽取 `--out`；规划缓存按上述规则自动失效。
+**判别器怎么做**（`assets/route.py`）。三层，便宜的在前：
+1. 像素统计（确定性）：颜色数、量化到 8 色后的误差、平缓渐变的比例等。扁平示意图颜色少、量化几乎无损；
+   照片、显微图、渲染图、绘画式插图颜色多、量化误差大。用逻辑回归给出 p(生图)。
+2. 分组模型给的渲染方式提示（flat / shaded / photo / plot）。
+3. 结果本身：中间地带先试矢量，验收不过再生图。每次的结果都记下来，`b1_learn.py --fit-router`
+   会用这些结果重新拟合逻辑回归——判别器从自己的尝试里学，不需要人工标注。
+   默认权重只是先验，请在你的数据上至少重拟合一次。
 
-### 预期与判读
+**SAM 接口**（`assets/segment.py` 的 `SamApiSegmenter`）：`POST <url>`，JSON `{"image": base64 PNG}`，
+返回 `{"masks": [{"bbox": [x,y,w,h], "segmentation": RLE 或 {"png": base64}, "score": ...}]}`。
+这与 SAM 的 `SamAutomaticMaskGenerator`（`output_mode="uncompressed_rle"` 或 `"coco_rle"`）输出一致；
+格式不同就改 `_request` / `_parse`。没有 SAM 时用 `--segmenter components`（扁平矢量图够用，复杂图请用 SAM）。
 
-| 缺陷 | B1 预期 | 看哪里 |
-|---|---|---|
-| D1 图元单调（全是圆角矩形） | 变好：data 用圆柱/文档、输出用胶囊等 | gallery 的约定表；compare 页 |
-| D2 配色通用、没有强调色 | 变好：用人类论文的成套配色，ours 有强调色 | gallery 的风格表 |
-| D3–D7 布局、内容取舍、层次、几何、字号 | **不应变化**（B1 不碰规划） | 若变化说明有泄漏，需排查 |
+**生图接口**（`imagegen.py` 的 `HttpImageGen`）：OpenAI 兼容的 `/images/generations`。所有图按
+（模型, prompt, 种子, 尺寸）缓存在 `--image-cache`，回放和反事实回放只读缓存。
 
-剂量从 1 到 10 时，D1/D2 应单调改善或持平；如果 n=1 已经和 n=10 一样好，说明学到的主要是“有一套像样的配色”，
-不是“多篇论文的共识”，这也是值得写进论文的结论。
+```bash
+# 离线自检（不需要 API）：合成 3 张人类图 + 预设答案的模型替身
+python scripts/selftest_b1.py --out runs/selftest_b1          # 9 项全部 PASS 才继续
 
-### 已知限制
+# 10 篇试点：分剂量建库（前 1/3/5/10 篇）
+python scripts/b1_learn.py --data data/train.jsonl --out runs/b1 --n 10 --doses 1,3,5,10 \
+    --segmenter sam_api --sam-url http://<host>/segment \
+    --group-model anthropic:<视觉模型> --builder-model anthropic:<模型> \
+    --judge-model openai:<另一家族模型> --image-model <生图模型> --fit-router
+#    打开 runs/b1/gallery.html：每个素材和它来自的人类裁剪并排；每个元素走了哪条路、得分、是否收录
 
-- 线条色在 JPEG（4:2:0 色度下采样）或被大幅缩小的图上会偏浅，填充色不受影响。PaperBananaBench 原图如果是 JPEG，
-  可以从论文 PDF 以 300 dpi 重新栅格化主图后再抽取。
-- `visual`（插图）不测颜色、不学形状；它们留给后面的插图配方经验。
-- 风格选择目前只用“最相近训练论文”，没有学“哪种风格适合哪类图”。
+# 首次生成对比：B0 / B0+ref / B1 各剂量，共享规划缓存
+python scripts/b1_apply.py --data data/val.jsonl --out runs/b1_eval --n 20 --plans runs/plans \
+    --libs B1_n10=runs/b1/libs/b1_n10.json --provider anthropic --model <规划模型> \
+    --image-cache runs/image_cache --image-model <生图模型>
+```
+
+模型参数统一写成 `provider:model[@base_url][#KEY_ENV]`，例如 `openai:Qwen2.5-VL-72B@http://localhost:8000/v1`。
+
+## B2（M3）：单样本门禁 + 迭代改进
+
+```
+S = Φ(S⁰) ─► 渲染 ─► 评审（每条诊断带元素/连线 id、类别、严重度）─► 过门槛就停
+                └─► 编辑器提 op（可用 list_assets 浏览素材库），每个 op 标明解决哪条诊断
+                     ─► 按诊断分组：应用到副本 → 渲染 → 发出该诊断的评审多数投票复核
+                     ─► 诊断消失才接纳这组 op，否则丢弃
+```
+门槛：多数评审给 pass，且没有 critical 诊断。被接纳的修改记录被改属性**修改前**的值和来源，
+改过的属性来源记为 `edit:<n>`（不是经验条目）。训练时评审能看到本篇人类原图，测试时看不到。
+
+```bash
+python scripts/run_condition.py --name B2 --data data/val.jsonl --out runs/eval --plans runs/plans \
+    --planner anthropic:<模型> --gate --critic anthropic:<模型> --critic openai:<模型> --editor anthropic:<模型>
+```
+
+## B3（M2）：跨样本学习与结构归因
+
+每篇训练论文之后（`evolve/`）：
+- **候选**：被接纳的修改所改属性在修改前的 `prov` 里的经验条目。
+- **归因**：没有候选 → 不是经验造成的，进归纳池；一个 → 直接归因；多个 → **反事实回放**：
+  按均值从低到高取至多 b 个，从缓存的 S⁰ 去掉该条目重新确定性生成，问发出诊断的评审该诊断是否还在；消失则归因于它。
+- **记账**：Beta 统计。被归因 → beta+1；参与了首次生成但没被归因 → alpha+1；被学到的纠正规则覆盖了 → 也算一次 beta。
+- **归纳**：可归纳的修改（与内容无关的 op）连同目标元素的特征进池；同一（特征模式, op）在 ≥k 篇出现成为候选规则；
+  在所有已见论文的缓存规划上**确定性回放**算精度（命中的元素中，确实被这样改过的比例），覆盖 ≥k 篇且精度达标才收录，取能通过的最一般的模式。
+- **淘汰**：观测足够后，均值上界低于阈值的条目退役（保留在文件里，不再执行）。
+- **快照与回滚**：每篇之后存 `libs/step_XXXX.json`；可选每 N 篇在验证集上评分，比最好成绩低太多就回滚。
+
+```bash
+# 离线自检：预设口味的评审和编辑器替身；预埋一个坏规则、一个坏素材
+python scripts/selftest_b23.py --out runs/selftest_b23        # 12 项全部 PASS 才继续
+
+# B3：从空库训练；B4：--init-library runs/b1/libs/b1_n10.json
+python scripts/train_b3.py --data data/train.jsonl --out runs/b3 --plans runs/plans \
+    --planner anthropic:<模型> --critic anthropic:<模型> --critic openai:<模型> --editor anthropic:<模型> \
+    --val data/val.jsonl --val-n 10 --val-every 20 --dev-critic openai:<模型>
+
+# 测试：冻结经验库，只看首次生成
+python scripts/run_condition.py --name B3 --data data/test.jsonl --out runs/test --plans runs/plans \
+    --planner anthropic:<模型> --library runs/b3/library_final.json
+```
+
+自检里能看到的现象（也是论文里要展示的）：坏规则和风格共同写了 loss 的颜色，反事实回放只归因坏规则、放过风格；
+坏素材被直接归因后退役；学到“自己的模块要强调”“采样连线用虚线”“输入图像用图块素材”“loss 颜色纠正”四条规则；
+留出论文的首次生成问题数从 9 降到 0；不同哈希种子下学到的库逐字节相同。
 
 ## 固定与可进化的边界
 
@@ -205,19 +275,20 @@ python scripts/b1_judge.py --data data/val.jsonl --run runs/b1_eval --pairs B0:B
 | 工具与参数校验 | `planner.py` `loop.py` | 固定 |
 | 执行环境：固定字体、确定性实现与渲染 | `fonts/` `realize.py` `render.py` | 固定 |
 | 缓存、回放、日志、token 统计 | `pipeline.py` | 固定 |
-| 经验（风格、形状、约定；以后是改写规则、布局模板、插图配方） | `library.py` | **唯一可进化部分（B0 为空）** |
-| 从人类原图抽取经验（B1） | `extract/` | 固定（视觉模型只做清点，验收与测色是确定性的） |
+| 经验（素材、风格、约定、规则） | `library.py` | **唯一可进化部分（B0 为空）** |
+| 素材学习流程（分割、分组、判别、重建、验收） | `assets/` | 固定（模型只做分组、重建、评审；验收和合并是确定性的） |
+| 评审、编辑器、门槛 | `gate/` | 固定 |
+| 归因、记账、归纳、淘汰 | `evolve/` | 固定 |
 
-**B1 经验不进入模型上下文。** 它由 `ExperienceLibrary.apply` 在规划之后执行。
+**经验不进入规划器的上下文。** 它由 `ExperienceLibrary.apply` 在规划之后执行。
+训练时的编辑器可以浏览素材库（它产生修改信号，本身不被评测）；评审和编辑器都看不到 `prov`。
 B0+ref 直接传入其他论文的参考图，但不应用任何经验；规划日志记录 `prompt_sha` 和参考图哈希。
 
 ## 还没做的部分
 
-- 训练集上的两个评审 agent：对照**本篇**人类原图找设计差距；指出“像 AI 画的”地方。
-- B2（单样本门禁 + 迭代改进）和 B3（跨样本学习、反事实回放归因）。
-- 改写规则、布局模板、插图配方三类经验的执行器。
-- 留出评审的评测脚本（PaperBananaBench 对比协议 + AI/人类可分辨度）。
-- 规划器暂不支持插图生成；渲染器仍可读取带 `visual.asset_path` 的已有场景。
-- 路由不做全局避障：连线穿过元素会被 `checks.py` 报告，但不会被自动修正。
+- 真实模型、真实 SAM 和生图服务的端到端运行（离线自检只验证了流程和机制）。
+- 布局模板类经验（整体结构的复用）；目前规则只作用于单个元素或连线。
+- 留出评审的最终评测脚本（PaperBananaBench 对比协议 + AI/人类可分辨度）；开发用的 `b1_judge.py` 可先用。
+- 路由不做全局避障：连线穿过元素会被 `checks.py` 报告，但不会被自动修正；作为独立图（figure）放置的素材没有外框，连线从元素框边缘出发。
 - SVG 文字使用 DejaVu Sans；在没装这个字体的机器上查看 SVG 可能有细微差别，
   需要时把 `Config.embed_font_in_svg` 设为 True（文件会大约 700 KB）。

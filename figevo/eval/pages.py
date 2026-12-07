@@ -196,3 +196,53 @@ def write_compare(samples, conds: list[str], run_root: Path, out_dir: Path, seed
             f"<h1>{'Blind comparison' if name == 'compare.html' else 'Named comparison'}</h1>{legend}"
             + "".join(rows) + "</body></html>", encoding="utf-8")
     (out_dir / "key.json").write_text(json.dumps(key, indent=1))
+
+
+# ---------------------------------------------------------------------------
+# B1 asset gallery
+# ---------------------------------------------------------------------------
+def _png_b64(png: bytes | None) -> str:
+    return _b64(png) if png else ""
+
+
+def write_asset_gallery(lib: ExperienceLibrary, records: list[dict], cache, report: dict, path: Path) -> None:
+    """What B1 learned and why: every admitted asset next to the crops it came from,
+    then every attempted element with its route, scores and outcome."""
+    from ..assets.reconstruct import candidate_png
+    recs = {r["id"]: r for r in records}
+    out = [f"<html><head><meta charset='utf-8'><style>{CSS}</style><title>B1 assets</title></head><body>",
+           "<h1>B1: learned assets</h1>",
+           f"<p class='small'>{html.escape(json.dumps({k: report.get(k) for k in ('assets', 'routes', 'outcomes')}))}</p>",
+           "<h2>Admitted assets</h2><table><tr><th>id</th><th>rendering</th><th>from (human crops)</th>"
+           "<th>concept / placement / mode</th><th>fidelity</th><th>sources</th></tr>"]
+    for a in lib.active("asset"):
+        p = a.payload
+        cand = {"glyph": p.get("glyph"), "template": p.get("template"), "slots": p.get("slots", {}),
+                "gen_model": p.get("gen_model"), "gen_size": p.get("gen_size")}
+        png = candidate_png(cand, p["mode"], cache, (150, 110))
+        crops = []
+        for ex in p.get("examples", [])[:4]:
+            r = recs.get(ex["paper"])
+            if r and r.get("gt_image"):
+                crops.append(f"<img src='{_crop_b64(r['gt_image'], ex['bbox'])}' title='{ex['paper']}'>")
+        extra = f"<br><span class='small'>{html.escape(p.get('template', ''))}</span>" if p["mode"] == "raster" else ""
+        out.append(f"<tr><td>{a.id}</td><td><img style='max-width:180px;max-height:140px' src='{_png_b64(png)}'></td><td>{''.join(crops)}</td>"
+                   f"<td>{p['concept']} / {p['placement']} / {p['mode']}{extra}</td>"
+                   f"<td>{json.dumps(p.get('fidelity'))}</td><td>{', '.join(p['sources'])}</td></tr>")
+    out.append("</table><h2>All attempted elements</h2><table><tr><th>paper</th><th>crop</th>"
+               "<th>concept</th><th>route (p raster)</th><th>attempts: metric / judge</th><th>outcome</th></tr>")
+    for r in records:
+        for v in r.get("visuals", []):
+            atts = "; ".join(f"{a['mode']}: {a.get('metric', {}).get('score', '-')} / "
+                             f"{a.get('judge', {}).get('score', '-')}" for a in v.get("attempts", []))
+            rt = v.get("route", {})
+            out.append(f"<tr><td>{r['id']}</td><td><img src='{_crop_b64(r['gt_image'], v['bbox'])}'></td>"
+                       f"<td>{v['concept']}<br><span class='small'>{html.escape(v.get('description', ''))}</span></td>"
+                       f"<td>{rt.get('route', v.get('skipped', '-'))} ({rt.get('p_raster', '-')})</td>"
+                       f"<td>{html.escape(atts)}</td><td>{v.get('accepted') or 'rejected'}</td></tr>")
+    out.append("</table><h2>Not captured (gap log)</h2><ul>")
+    for r in records:
+        for u in r.get("unsupported", []):
+            out.append(f"<li>{r['id']}: {html.escape(u)}</li>")
+    out.append("</ul></body></html>")
+    path.write_text("\n".join(out), encoding="utf-8")

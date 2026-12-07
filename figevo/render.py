@@ -16,7 +16,8 @@ from xml.sax.saxutils import escape
 from PIL import Image, ImageDraw
 
 from .config import CONTAINER_COLORS, EDGE_COLOR, ROLE_PALETTE, TEXT_COLOR, Config
-from .realize import Realized
+from .glyph import GlyphError, compile_glyph
+from .realize import Realized, asset_layout
 from .shapes import resolve as resolve_shape
 from .textfit import FontBook
 
@@ -150,6 +151,25 @@ def build_drawlist(rz: Realized, fonts: FontBook, cfg: Config, annotate_ids: boo
                           "bold": False, "color": "#424242", "anchor": "middle", "x": lx,
                           "baselines": [ly - 9 + (18 - asc) / 2 + asc - 1]})
     for e in leaves:
+        lay = asset_layout(s, e, cfg)
+        if lay is not None:
+            if lay["frame"]:
+                items.append(shape(e))
+            v = e.visual
+            if v.get("mode") == "raster":
+                gx, gy, gw, gh = lay["glyph"]
+                items.append({"kind": "image", "id": e.id, "path": v["asset_path"],
+                              "x": gx, "y": gy, "w": gw, "h": gh})
+            else:
+                try:
+                    items.extend(compile_glyph(s.meta["glyphs"][v["asset"]], v.get("params"),
+                                               lay["glyph"], eid=e.id))
+                except GlyphError:
+                    pass
+            t = text(e)
+            if t:
+                items.append(t)
+            continue
         if e.type == "visual":
             fill, stroke = _colors(e)
             asset = e.visual.get("asset_path")

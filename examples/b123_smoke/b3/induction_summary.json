@@ -1,0 +1,78 @@
+{
+  "training_papers": 10,
+  "edit_groups": 25,
+  "eligible_pool_observations": 26,
+  "candidate_patterns": 48,
+  "minimum_distinct_papers": 2,
+  "patterns_meeting_support": 0,
+  "admitted_rules": 0,
+  "unadmitted_examples": [
+    {
+      "paper": "ref_8",
+      "kind": "element",
+      "feats": {
+        "type": "data",
+        "role": "data",
+        "concept": "other"
+      },
+      "sig": [
+        "set_color",
+        [
+          "fill",
+          "#4E78B9"
+        ],
+        [
+          "stroke",
+          "#4E78B9"
+        ]
+      ],
+      "diagnosis": "layout"
+    },
+    {
+      "paper": "ref_8",
+      "kind": "element",
+      "feats": {
+        "type": "data",
+        "role": "data",
+        "concept": "operation"
+      },
+      "sig": [
+        "set_color",
+        [
+          "fill",
+          "#438777"
+        ],
+        [
+          "stroke",
+          "#438777"
+        ]
+      ],
+      "diagnosis": "layout"
+    },
+    {
+      "paper": "ref_8",
+      "kind": "edge",
+      "feats": {
+        "label_concept": "none",
+        "src_role": "data",
+        "dst_role": "ours"
+      },
+      "sig": [
+        "set_edge_style",
+        [
+          "color",
+          "#4E78B9"
+        ],
+        [
+          "width",
+          2
+        ],
+        [
+          "arrow",
+          "end"
+        ]
+      ],
+      "diagnosis": "layout"
+    }
+  ]
+}

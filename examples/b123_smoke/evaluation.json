@@ -1,0 +1,295 @@
+{
+  "config": {
+    "dataset": "10 training figures and 1 held-out figure (reference images not redistributed)",
+    "train": [
+      "ref_1",
+      "ref_2",
+      "ref_3",
+      "ref_4",
+      "ref_5",
+      "ref_6",
+      "ref_7",
+      "ref_8",
+      "ref_9",
+      "ref_10"
+    ],
+    "validation": "test_0",
+    "planner_critic_editor": "gpt-6.2-sol",
+    "critic_votes": 1,
+    "rounds": 1,
+    "b1_max_visuals_per_paper": 3,
+    "b1_asset_judge": "deepseek-v4-pro",
+    "b1_asset_judge_reasoning_effort": "high",
+    "b1_training_workers": 2,
+    "sam_model": "sam3",
+    "sam_prompts": [
+      "rectangular diagram block",
+      "module icon",
+      "small illustration",
+      "cylindrical database"
+    ],
+    "image_model": "gpt-image-2.6-sunburst",
+    "image_size": [
+      1024,
+      1024
+    ],
+    "evaluation_model": "gpt-6.2-sol",
+    "evaluation_reasoning_effort": "medium"
+  },
+  "conditions": {
+    "B1": {
+      "planned": 1,
+      "evaluated": 1,
+      "missing": 0,
+      "reason": null,
+      "metrics": {
+        "Faithfulness": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Conciseness": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Readability": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Aesthetics": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Overall": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        }
+      }
+    },
+    "B2": {
+      "planned": 1,
+      "evaluated": 1,
+      "missing": 0,
+      "reason": null,
+      "metrics": {
+        "Faithfulness": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Conciseness": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Readability": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Aesthetics": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Overall": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        }
+      }
+    },
+    "B3": {
+      "planned": 1,
+      "evaluated": 1,
+      "missing": 0,
+      "reason": null,
+      "metrics": {
+        "Faithfulness": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Conciseness": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Readability": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Aesthetics": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        },
+        "Overall": {
+          "mean": 100,
+          "evaluated": 1,
+          "win": 1,
+          "tie": 0,
+          "loss": 0
+        }
+      }
+    }
+  },
+  "records": {
+    "B1": {
+      "id": "test_0",
+      "condition": "B1",
+      "generated": "b1/test_0.png",
+      "reference": "test_0 author figure (not redistributed)",
+      "judge": {
+        "model": "gpt-6.2-sol",
+        "reasoning_effort": "medium"
+      },
+      "raw": {
+        "generated_first": {
+          "faithfulness": "A",
+          "readability": "A",
+          "aesthetics": "A",
+          "conciseness": "A",
+          "overall": "A"
+        },
+        "reference_first": {
+          "faithfulness": "B",
+          "readability": "B",
+          "aesthetics": "B",
+          "conciseness": "B",
+          "overall": "B"
+        }
+      },
+      "verdicts": {
+        "Faithfulness": "win",
+        "Conciseness": "win",
+        "Readability": "win",
+        "Aesthetics": "win",
+        "Overall": "win"
+      },
+      "scores": {
+        "Faithfulness": 100,
+        "Conciseness": 100,
+        "Readability": 100,
+        "Aesthetics": 100,
+        "Overall": 100
+      },
+      "reason": null
+    },
+    "B2": {
+      "id": "test_0",
+      "condition": "B2",
+      "generated": "b2/test_0.png",
+      "reference": "test_0 author figure (not redistributed)",
+      "judge": {
+        "model": "gpt-6.2-sol",
+        "reasoning_effort": "medium"
+      },
+      "raw": {
+        "generated_first": {
+          "faithfulness": "A",
+          "readability": "A",
+          "aesthetics": "A",
+          "conciseness": "A",
+          "overall": "A"
+        },
+        "reference_first": {
+          "aesthetics": "B",
+          "conciseness": "B",
+          "faithfulness": "B",
+          "overall": "B",
+          "readability": "B"
+        }
+      },
+      "verdicts": {
+        "Faithfulness": "win",
+        "Conciseness": "win",
+        "Readability": "win",
+        "Aesthetics": "win",
+        "Overall": "win"
+      },
+      "scores": {
+        "Faithfulness": 100,
+        "Conciseness": 100,
+        "Readability": 100,
+        "Aesthetics": 100,
+        "Overall": 100
+      },
+      "reason": null
+    },
+    "B3": {
+      "id": "test_0",
+      "condition": "B3",
+      "generated": "b2/test_0.png",
+      "reference": "test_0 author figure (not redistributed)",
+      "judge": {
+        "model": "gpt-6.2-sol",
+        "reasoning_effort": "medium"
+      },
+      "raw": {
+        "generated_first": {
+          "faithfulness": "A",
+          "readability": "A",
+          "aesthetics": "A",
+          "conciseness": "A",
+          "overall": "A"
+        },
+        "reference_first": {
+          "aesthetics": "B",
+          "conciseness": "B",
+          "faithfulness": "B",
+          "overall": "B",
+          "readability": "B"
+        }
+      },
+      "verdicts": {
+        "Faithfulness": "win",
+        "Conciseness": "win",
+        "Readability": "win",
+        "Aesthetics": "win",
+        "Overall": "win"
+      },
+      "scores": {
+        "Faithfulness": 100,
+        "Conciseness": 100,
+        "Readability": 100,
+        "Aesthetics": 100,
+        "Overall": 100
+      },
+      "reason": null
+    }
+  }
+}
