@@ -1,0 +1,3 @@
+train/**/*.md -text -whitespace
+train/**/*.txt -text -whitespace
+train/**/*.jpg binary

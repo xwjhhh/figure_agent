@@ -1,0 +1,1 @@
+Figure 3: (a) We propose 3DLLM-MEM, a memory-enhanced 3D embodied agent that gradually forms its long-term memory while executing tasks. Multiple timesteps are shown together but in different colors, with each timestep’s memory including the prior one. The task is “prepare a simple breakfast” as shown in Figure 2. (b) Overview of our memory fusion mechanism. 

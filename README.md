@@ -2,7 +2,7 @@
 
 B0、B1、B3 评测首次生成；B2、B4 评测门槛循环之后的图。各条件的组成见下文“模块与条件”。
 
-本仓库提供一组 [B1/B2/B3 试跑产物](examples/b123_smoke/README.md)：可加载的 B1 经验库、B2 门槛结果，以及 B3 的规则归纳记录。
+本仓库提供 [B1/B2/B3 试跑产物](examples/b123_smoke/README.md)及其[十篇训练样本](examples/b123_smoke/training/README.md)。
 
 ## 流程
 

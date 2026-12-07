@@ -1,0 +1,12 @@
+[
+  {"id":"ref_1","category":"vision_perception","poster":"115837","abstract_sha256":"534124ad2c624ff51ef066abc4193a778b0cd9535723eef36871787c7c62f179"},
+  {"id":"ref_2","category":"vision_perception","poster":"115622","abstract_sha256":"e5a778cced7056747be4f0905aa9129dad47216b3882a290f60ed8bc32bbfaf3"},
+  {"id":"ref_3","category":"agent_reasoning","poster":"117663","abstract_sha256":"9794ee5280dbcc347b629fefa7bc50a15eddb78b9800d56d676cb12d73951ef6"},
+  {"id":"ref_4","category":"vision_perception","poster":"116876","abstract_sha256":"ae771f85be86c8a130e72c413d513923463db21b8b3839a4b7606cdb367a0461"},
+  {"id":"ref_5","category":"agent_reasoning","poster":"115898","abstract_sha256":"baf520e006ce6ea828675d09a6a3a57a7aadce7cde520f4c5a51b14324c3a168"},
+  {"id":"ref_6","category":"vision_perception","poster":"120016","abstract_sha256":"93a961c7f220c110d3e5d02e84032726621a0adb6f828a7c063dfff7a8c3e95d"},
+  {"id":"ref_7","category":"agent_reasoning","poster":"118816","abstract_sha256":"481ebff5d203080be3b476053fafc8a9084145a2254c82f49cba70dc1ea4ee48"},
+  {"id":"ref_8","category":"agent_reasoning","poster":"115225","abstract_sha256":"391268bc2a9c93f9ce5e9eaf17b754b06dc219958e9281434bc64b12f34553a5"},
+  {"id":"ref_9","category":"science_applications","poster":"119965","abstract_sha256":"fb2b5e1473e1d124f25bc1d4bf0686af154ed84aa395ef65b259f6163c4cd4f1"},
+  {"id":"ref_10","category":"generative_learning","poster":"115685","abstract_sha256":"62b231a13eef3535847c1870c98c794d1c1e702f29df4424c47771da4e9e2942"}
+]
